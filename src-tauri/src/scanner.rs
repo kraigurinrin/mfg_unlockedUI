@@ -282,7 +282,7 @@ pub fn detect(install_dir: &Path, exe_hint: Option<&Path>) -> Detection {
                 return true;
             }
             let n = e.file_name().to_string_lossy().to_lowercase();
-            if n == "easyanticheat" || n == "battleye" {
+            if n == "easyanticheat" || n == "battleye" || n == "anticheatexpert" {
                 return true; // inspected below, but not descended deeply
             }
             !DIR_SKIP.contains(&n.as_str()) && !n.starts_with('.') && n != "optiscaler"
@@ -297,6 +297,7 @@ pub fn detect(install_dir: &Path, exe_hint: Option<&Path>) -> Detection {
             match name.as_str() {
                 "easyanticheat" => f.anti_cheat = Some("EasyAntiCheat".into()),
                 "battleye" => f.anti_cheat = Some("BattlEye".into()),
+                "anticheatexpert" => f.anti_cheat = Some("AntiCheatExpert".into()),
                 _ => {}
             }
             continue;
@@ -310,6 +311,7 @@ pub fn detect(install_dir: &Path, exe_hint: Option<&Path>) -> Detection {
             "re_chunk_000.pak" => f.re_engine = true,
             "start_protected_game.exe" | "easyanticheat_eos_setup.exe" => f.anti_cheat = Some("EasyAntiCheat".into()),
             "beservice.exe" | "beservice_x64.exe" => f.anti_cheat = Some("BattlEye".into()),
+            "ace-base64.dll" | "ace-setup64.exe" | "ace-service64.exe" => f.anti_cheat = Some("AntiCheatExpert".into()),
             ".dlss-unlocked.manifest" => manifest_dir = path.parent().map(|p| p.to_path_buf()),
             _ => {}
         }
@@ -569,4 +571,242 @@ pub fn set_exe_dir(app: AppHandle, id: String, dir: Option<String>) -> Res<()> {
         }
     }
     save_library(&app, &cfg)
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((triple >> 6) & 0x3f) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(triple & 0x3f) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn image_file_to_data_url(path: &Path) -> Option<String> {
+    let ext = path.extension()?.to_str()?.to_lowercase();
+    let mime = match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => return None,
+    };
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() == 0 || meta.len() > 12 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    Some(format!("data:{mime};base64,{}", encode_base64(&bytes)))
+}
+
+fn find_steam_local_cover(appid: &str) -> Option<PathBuf> {
+    let cache = steam_root()?.join("appcache").join("librarycache");
+    if !cache.is_dir() {
+        return None;
+    }
+    let mut best: Option<(i64, PathBuf)> = None;
+    let app_dir = cache.join(appid);
+    if app_dir.is_dir() {
+        for entry in WalkDir::new(&app_dir).max_depth(3).into_iter().flatten() {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if !(name.ends_with(".jpg") || name.ends_with(".jpeg") || name.ends_with(".png") || name.ends_with(".webp")) {
+                continue;
+            }
+            if name.contains("blur") || name == "logo.png" {
+                continue;
+            }
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            if size < 8 * 1024 {
+                continue;
+            }
+            let score = if name == "library_header.jpg" || name == "library_header.png" {
+                100
+            } else if name == "header.jpg" || name == "header.png" {
+                95
+            } else if name == "library_hero.jpg" || name == "library_hero.png" {
+                85
+            } else if name == "library_capsule.jpg" || name == "library_600x900.jpg" {
+                70
+            } else {
+                40 + (size / 10_000).min(20) as i64
+            };
+            if best.as_ref().map_or(true, |(s, _)| score > *s) {
+                best = Some((score, entry.path().to_path_buf()));
+            }
+        }
+    }
+    if best.is_some() {
+        return best.map(|(_, p)| p);
+    }
+    for suffix in ["_header.jpg", "_library_hero.jpg", "_library_600x900.jpg"] {
+        let p = cache.join(format!("{appid}{suffix}"));
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn norm_alpha(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn find_local_artwork(install_dir: &Path, name: &str) -> Option<PathBuf> {
+    let mut keys: Vec<String> = Vec::new();
+    let n_name = norm_alpha(name);
+    if n_name.len() >= 4 {
+        keys.push(n_name);
+    }
+    if let Some(dir_name) = install_dir.file_name().and_then(|s| s.to_str()) {
+        let k = norm_alpha(dir_name);
+        if k.len() >= 4 && !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    if let Some(parent_name) = install_dir.parent().and_then(|p| p.file_name()).and_then(|s| s.to_str()) {
+        let k = norm_alpha(parent_name);
+        if k.len() >= 4 && !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+
+    let mut roots: Vec<(PathBuf, usize)> = vec![(install_dir.to_path_buf(), 4)];
+    for env_key in ["APPDATA", "LOCALAPPDATA"] {
+        if let Ok(base) = std::env::var(env_key) {
+            if let Ok(rd) = std::fs::read_dir(base) {
+                for e in rd.flatten() {
+                    if !e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                        continue;
+                    }
+                    let dn = norm_alpha(&e.file_name().to_string_lossy());
+                    if keys.iter().any(|k| dn.contains(k) || (dn.len() >= 5 && k.contains(&dn))) {
+                        roots.push((e.path(), 6));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut best: Option<(i64, PathBuf)> = None;
+    for (root, depth) in roots {
+        for entry in WalkDir::new(&root).max_depth(depth).into_iter().flatten() {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let fname = entry.file_name().to_string_lossy().to_lowercase();
+            if !(fname.ends_with(".jpg") || fname.ends_with(".jpeg") || fname.ends_with(".png") || fname.ends_with(".webp")) {
+                continue;
+            }
+            if fname.contains("blur") || fname.contains("icon") || fname.contains("cursor") || fname.contains("avatar") {
+                continue;
+            }
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            if size < 30 * 1024 || size > 12 * 1024 * 1024 {
+                continue;
+            }
+            let full = entry.path().to_string_lossy().to_lowercase();
+            let mut score: i64 = (size / 25_000).min(40) as i64;
+            if full.contains("en_us") || fname.contains("_en.") || fname.contains("-en.") {
+                score += 100;
+            }
+            if fname.contains("2560")
+                || fname.contains("1920")
+                || fname.contains("header")
+                || fname.contains("banner")
+                || fname.contains("cover")
+                || fname.contains("hero")
+                || fname.contains("keyart")
+                || fname.contains("splash")
+                || fname.contains("background")
+                || fname.contains("底图")
+            {
+                score += 60;
+            }
+            if full.contains("carousel") {
+                score -= 20;
+            }
+            if best.as_ref().map_or(true, |(s, _)| score > *s) {
+                best = Some((score, entry.path().to_path_buf()));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+fn safe_cover_id(id: &str) -> String {
+    id.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect()
+}
+
+#[tauri::command]
+pub fn set_custom_cover(app: AppHandle, id: String, image_path: Option<String>) -> Res<Option<String>> {
+    let covers_dir = data_dir(&app)?.join("covers_v2");
+    std::fs::create_dir_all(&covers_dir).es()?;
+    let custom_file = covers_dir.join(format!("{}.custom", safe_cover_id(&id)));
+    match image_path {
+        Some(p) => {
+            let pb = PathBuf::from(&p);
+            let data_url = image_file_to_data_url(&pb)
+                .ok_or_else(|| "Selected file must be a valid .jpg, .png, or .webp image (under 12 MB)".to_string())?;
+            std::fs::write(&custom_file, &p).es()?;
+            Ok(Some(data_url))
+        }
+        None => {
+            let _ = std::fs::remove_file(&custom_file);
+            Ok(None)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn resolve_game_cover(
+    app: AppHandle,
+    id: String,
+    name: String,
+    app_id: Option<String>,
+    install_dir: Option<String>,
+) -> Res<Option<String>> {
+    let covers_dir = data_dir(&app)?.join("covers_v2");
+    let _ = std::fs::create_dir_all(&covers_dir);
+    let safe = safe_cover_id(&id);
+    let custom_file = covers_dir.join(format!("{safe}.custom"));
+
+    tauri::async_runtime::spawn_blocking(move || -> Res<Option<String>> {
+        if let Ok(custom_path) = std::fs::read_to_string(&custom_file) {
+            let p = PathBuf::from(custom_path.trim());
+            if let Some(url) = image_file_to_data_url(&p) {
+                return Ok(Some(url));
+            }
+        }
+        if let Some(aid) = app_id.as_deref().filter(|s| !s.is_empty()) {
+            if let Some(p) = find_steam_local_cover(aid) {
+                if let Some(url) = image_file_to_data_url(&p) {
+                    return Ok(Some(url));
+                }
+            }
+        }
+        if let Some(dir) = install_dir.as_deref().filter(|s| !s.is_empty()) {
+            if let Some(p) = find_local_artwork(Path::new(dir), &name) {
+                if let Some(url) = image_file_to_data_url(&p) {
+                    return Ok(Some(url));
+                }
+            }
+        }
+        Ok(None)
+    })
+    .await
+    .es()?
 }

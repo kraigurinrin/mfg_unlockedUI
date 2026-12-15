@@ -85,31 +85,70 @@
           <header class="view-header">
             <div>
               <h1>Games Library</h1>
-              <p class="view-subtitle">Auto-detected from Steam, Epic Games, GOG &amp; custom folders</p>
+              <p class="view-subtitle" id="games-total-sub">0 games total</p>
             </div>
             <div class="header-actions">
-              <button class="btn btn-secondary" id="btn-add-game" title="Add a game directory manually">
-                <span>Add Game Folder</span>
+              <button class="btn" id="btn-scan-games" title="Rescan Steam, Epic, GOG &amp; custom folders">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" stroke-linecap="round" />
+                  <polyline points="21 3 21 9 15 9" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>Refresh</span>
               </button>
-              <button class="btn btn-primary" id="btn-scan-games">
-                <span>Rescan Library</span>
+              <button class="btn" id="btn-add-game" title="Add a game directory manually">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M12 5v14M5 12h14" stroke-linecap="round" />
+                </svg>
+                <span>Add Folder</span>
+              </button>
+              <button class="btn" id="btn-ace-setup-all" title="Back up *Base.dll and install TPGate for all ACE games">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M12 2L4 5v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V5l-8-3z" stroke-linejoin="round" />
+                </svg>
+                <span>1-Click ACE Setup</span>
               </button>
             </div>
           </header>
 
           <div class="toolbar">
             <div class="search-box">
-              <input type="text" id="game-search" placeholder="Search games by title, store, or folder..." />
+              <input type="text" id="game-search" placeholder="Search name or AppID" />
+              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <circle cx="11" cy="11" r="7" />
+                <path d="M20 20l-3.5-3.5" stroke-linecap="round" />
+              </svg>
             </div>
 
-            <div class="filter-pills" id="game-filters">
-              <button class="pill active" data-filter="all">All</button>
-              <button class="pill" data-filter="dlss">DLSS Ready</button>
-              <button class="pill" data-filter="installed">Installed</button>
-              <button class="pill" data-filter="steam">Steam</button>
-              <button class="pill" data-filter="epic">Epic</button>
-              <button class="pill" data-filter="gog">GOG</button>
-              <button class="pill" data-filter="custom">Custom</button>
+            <div class="toolbar-controls">
+              <label class="ctrl-group">
+                <span>Filter:</span>
+                <select id="game-filter-select" class="select-input compact-select">
+                  <option value="all">All Games</option>
+                  <option value="dlss">DLSS Ready</option>
+                  <option value="installed">Installed</option>
+                  <option value="steam">Steam</option>
+                  <option value="epic">Epic</option>
+                  <option value="gog">GOG</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </label>
+
+              <label class="ctrl-group">
+                <span>View:</span>
+                <select id="game-view-select" class="select-input compact-select">
+                  <option value="cards">Cards</option>
+                  <option value="list">List</option>
+                </select>
+              </label>
+
+              <label class="ctrl-group">
+                <span>Sort:</span>
+                <select id="game-sort-select" class="select-input compact-select">
+                  <option value="az">Name A-Z</option>
+                  <option value="za">Name Z-A</option>
+                  <option value="installed">Installed First</option>
+                </select>
+              </label>
             </div>
           </div>
 

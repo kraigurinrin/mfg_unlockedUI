@@ -10,9 +10,12 @@ const state = {
   appInfo: null,
   games: [],
   filter: "all",
+  view: "cards",
+  sort: "az",
   search: "",
   selectedGameId: null,
   preflight: null,
+  tpgate: null,
   packages: [],
   downloadingTag: null,
   downloadProgress: {},
@@ -148,16 +151,24 @@ function renderGpuCard() {
 
 function filteredGames() {
   const q = state.search.trim().toLowerCase();
-  return state.games.filter((g) => {
+  const list = state.games.filter((g) => {
     if (state.filter === "dlss" && !g.features.dlss && !g.features.dlssg && !g.features.streamline) return false;
     if (state.filter === "installed" && !g.install.installed) return false;
     if (["steam", "epic", "gog", "custom"].includes(state.filter) && g.source !== state.filter) return false;
     if (q) {
-      const hay = `${g.name} ${g.source} ${g.install_dir} ${g.exe_dir || ""}`.toLowerCase();
+      const hay = `${g.name} ${g.app_id || ""} ${g.source} ${g.install_dir} ${g.exe_dir || ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
+  if (state.sort === "za") {
+    list.sort((a, b) => b.name.localeCompare(a.name));
+  } else if (state.sort === "installed") {
+    list.sort((a, b) => Number(Boolean(b.install.installed)) - Number(Boolean(a.install.installed)) || a.name.localeCompare(b.name));
+  } else {
+    list.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  return list;
 }
 
 function initials(name) {
@@ -174,7 +185,12 @@ function initials(name) {
 
 function renderGames() {
   document.getElementById("nav-games-count").textContent = String(state.games.length);
+  const subEl = document.getElementById("games-total-sub");
+  if (subEl) {
+    subEl.textContent = `${state.games.length} ${state.games.length === 1 ? "game" : "games"} total`;
+  }
   const grid = document.getElementById("games-grid");
+  grid.classList.toggle("list-view", state.view === "list");
   const list = filteredGames();
 
   if (!list.length) {
@@ -182,12 +198,15 @@ function renderGames() {
       <div class="insp-box" style="grid-column: 1 / -1; padding: 28px; text-align: center; align-items: center;">
         <h3>No matching games found</h3>
         <p style="color: var(--text-muted); max-width: 420px; margin: 6px 0 12px;">
-          Click <strong>Rescan Library</strong> to scan Steam, Epic Games, and GOG, or add any game folder manually.
+          Click <strong>Refresh</strong> to scan Steam, Epic Games, and GOG, or add any game folder manually.
         </p>
       </div>
     `;
     return;
   }
+
+  const gamepadSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="6" width="20" height="12" rx="6" /><path d="M8 10v4M6 12h4M15.5 11h.01M17.5 13h.01" stroke-linecap="round" /></svg>`;
+  const refreshSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 12a9 9 0 1 1-2.64-6.36" stroke-linecap="round" /><polyline points="21 3 21 9 15 9" stroke-linecap="round" stroke-linejoin="round" /></svg>`;
 
   grid.innerHTML = list
     .map((g) => {
@@ -198,19 +217,20 @@ function renderGames() {
       if (f.dlss) chips.push(`<span class="chip dlss">DLSS</span>`);
       if (f.dlssg) chips.push(`<span class="chip dlssg">DLSS-G</span>`);
       if (f.dlssd) chips.push(`<span class="chip dlssg">Ray Recon</span>`);
-      if (f.streamline) chips.push(`<span class="chip">Streamline</span>`);
       if (f.unreal) chips.push(`<span class="chip engine">Unreal</span>`);
       if (f.re_engine) chips.push(`<span class="chip engine">RE Engine</span>`);
       if (f.anti_cheat) chips.push(`<span class="chip warn">${esc(f.anti_cheat)}</span>`);
-      if (!chips.length) chips.push(`<span class="chip">DX12 / Manual</span>`);
+      if (!chips.length) chips.push(`<span class="chip">${esc(g.source)}</span>`);
 
       const coverHtml = g.cover
-        ? `<img src="${esc(g.cover)}" alt="" loading="lazy" onerror="this.remove()" /><span class="game-cover-fallback">${esc(initials(g.name))}</span>`
-        : `<span class="game-cover-fallback">${esc(initials(g.name))}</span>`;
+        ? `<img src="${esc(g.cover)}" alt="" loading="lazy" data-app-id="${esc(g.app_id || "")}" data-cover-step="0" /><span class="game-cover-fallback">${gamepadSvg}</span>`
+        : `<span class="game-cover-fallback">${gamepadSvg}</span>`;
 
       const ribbon = inst.installed
         ? `<span class="installed-ribbon">${esc(inst.version || "INSTALLED")}</span>`
         : `<span></span>`;
+
+      const subtitle = g.app_id ? `AppID: ${g.app_id}` : (g.exe_name || g.source);
 
       return `
         <div class="game-card ${selected}" data-game-id="${esc(g.id)}">
@@ -220,11 +240,17 @@ function renderGames() {
               <span class="store-tag">${esc(g.source)}</span>
               ${ribbon}
             </div>
+            <button class="card-cover-action" title="Refresh game &amp; cover" data-refresh-id="${esc(g.id)}">
+              ${refreshSvg}
+            </button>
           </div>
           <div class="game-card-body">
             <div class="game-title" title="${esc(g.name)}">${esc(g.name)}</div>
-            <div class="game-exe-sub" title="${esc(g.exe_dir || g.install_dir)}">${esc(g.exe_name || g.install_dir)}</div>
-            <div class="feature-chips">${chips.join("")}</div>
+            <div class="game-exe-sub" title="${esc(g.exe_dir || g.install_dir)}">${esc(subtitle)}</div>
+            <div class="game-card-footer">
+              <div class="feature-chips">${chips.slice(0, 3).join("")}</div>
+              <span class="card-dots">•••</span>
+            </div>
           </div>
         </div>
       `;
@@ -233,6 +259,77 @@ function renderGames() {
 
   grid.querySelectorAll(".game-card").forEach((card) => {
     card.addEventListener("click", () => selectGame(card.dataset.gameId));
+    const refreshBtn = card.querySelector(".card-cover-action");
+    if (refreshBtn) {
+      refreshBtn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const cur = state.games.find((x) => x.id === card.dataset.gameId);
+        if (!cur) return;
+        try {
+          const updated = await invoke("refresh_game", { game: cur });
+          updated._coverResolved = false;
+          replaceGameInState(updated);
+          renderGames();
+          if (state.selectedGameId === updated.id) await selectGame(updated.id);
+          toast(`Refreshed ${updated.name}`);
+        } catch (e) {
+          toast(`Refresh failed: ${e}`, true);
+        }
+      });
+    }
+    const g = state.games.find((x) => x.id === card.dataset.gameId);
+    if (!g) return;
+
+    const applyCover = (url) => {
+      g.cover = url;
+      const liveCard = document.querySelector(`.game-card[data-game-id="${CSS.escape(g.id)}"]`);
+      const coverEl = (liveCard || card).querySelector(".game-cover");
+      if (!coverEl) return;
+      let existing = coverEl.querySelector("img");
+      if (!existing) {
+        existing = document.createElement("img");
+        existing.alt = "";
+        existing.onerror = () => existing.remove();
+        coverEl.prepend(existing);
+      }
+      existing.src = url;
+    };
+
+    const resolveLocalHdCover = async () => {
+      if (g._coverResolved) return;
+      g._coverResolved = true;
+      try {
+        const url = await invoke("resolve_game_cover", {
+          id: g.id,
+          name: g.name,
+          appId: g.app_id || null,
+          installDir: g.install_dir || g.exe_dir || null,
+        });
+        if (url) applyCover(url);
+      } catch {}
+    };
+
+    const img = card.querySelector(".game-cover img");
+    if (img) {
+      img.addEventListener("error", () => {
+        const appId = img.dataset.appId;
+        const step = Number(img.dataset.coverStep || "0");
+        const fallbacks = appId
+          ? [
+              `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/header.jpg`,
+              `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/capsule_616x353.jpg`,
+            ]
+          : [];
+        if (step < fallbacks.length) {
+          img.dataset.coverStep = String(step + 1);
+          img.src = fallbacks[step];
+        } else {
+          img.remove();
+          resolveLocalHdCover();
+        }
+      });
+    }
+    resolveLocalHdCover();
   });
 }
 
@@ -253,7 +350,7 @@ async function selectGame(id) {
     state.installOpts.repatch = game.install.repatch ?? game.features.re_engine;
     state.installOpts.preset = game.install.preset || "keep";
   } else {
-    state.installOpts.proxy = "dxgi";
+    state.installOpts.proxy = game.features.anti_cheat === "AntiCheatExpert" ? "winmm" : "dxgi";
     state.installOpts.streamline = true;
     state.installOpts.repatch = Boolean(game.features.re_engine);
     state.installOpts.preset = "auto";
@@ -274,6 +371,11 @@ async function refreshPreflight(game) {
     state.preflight = await invoke("preflight", { dir, proxy: state.installOpts.proxy });
   } catch {
     state.preflight = null;
+  }
+  try {
+    state.tpgate = await invoke("tpgate_status", { dir });
+  } catch {
+    state.tpgate = null;
   }
 }
 
@@ -363,6 +465,7 @@ function renderInspector() {
       <div class="insp-box-title">
         <span>Target Executable Directory</span>
         <div style="display:flex; gap:4px;">
+          <button class="btn btn-sm" id="insp-set-cover">Set Cover...</button>
           <button class="btn btn-sm" id="insp-browse-exe">Change...</button>
           ${game.exe_dir_overridden ? `<button class="btn btn-sm" id="insp-reset-exe">Reset</button>` : ""}
           <button class="btn btn-sm" id="insp-open-dir">Open</button>
@@ -378,8 +481,8 @@ function renderInspector() {
 
       <div class="form-row">
         <label>DLSS Unlocked Package</label>
-        <div style="display:flex; gap:6px;">
-          <select id="insp-pkg" class="select-input" style="flex:1;">${pkgOptions}</select>
+        <div style="display:flex; gap:6px; min-width:0; width:100%;">
+          <select id="insp-pkg" class="select-input" style="flex:1; min-width:0; width:100%;">${pkgOptions}</select>
           ${
             !downloadedPkgs.length
               ? `<button class="btn btn-sm btn-primary" id="insp-get-pkg">Get Package</button>`
@@ -440,6 +543,39 @@ function renderInspector() {
       }
     </div>
 
+    ${(() => {
+      const tg = state.tpgate;
+      const showTpgate =
+        game.features.anti_cheat === "AntiCheatExpert" ||
+        (tg && (tg.detectedBaseDll || tg.installed || tg.hasBackup));
+      if (!showTpgate || !tg) return "";
+      const baseLabel = tg.detectedBaseDll ? `<code>${esc(tg.detectedBaseDll)}</code>` : "No <code>*ShippingBase.dll</code> / <code>TPShell.dll</code> detected";
+      const statusChip = tg.installed
+        ? `<span class="chip ok">Installed</span>`
+        : `<span class="chip">Not Installed</span>`;
+      const backupText = tg.hasBackup ? ` · Backup: <code>${esc(tg.backupFile)}</code>` : "";
+      const cacheText = tg.dllCached ? `<code>tpgate.dll</code> ready (bundled / cached)` : `<code>tpgate.dll</code> will auto-extract`;
+      return `
+      <div class="insp-box">
+        <div class="insp-box-title">
+          <span>TPGate (ACE / TPShell)</span>
+          ${statusChip}
+        </div>
+        <div style="font-size: 11.5px; color: var(--text-muted); margin-bottom: 8px;">
+          Target: ${baseLabel}${backupText}<br/>
+          Payload: ${cacheText}
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:6px;">
+          <button class="btn btn-sm btn-primary" id="insp-tpgate-install" ${!tg.detectedBaseDll ? "disabled" : ""}>
+            ${tg.installed ? "Reinstall TPGate" : "1-Click Setup TPGate"}
+          </button>
+          <button class="btn btn-sm" id="insp-tpgate-fetch">Update from GitHub (Zig)</button>
+          <button class="btn btn-sm" id="insp-tpgate-import">Import DLL</button>
+          ${tg.hasBackup ? `<button class="btn btn-sm btn-danger" id="insp-tpgate-restore">Restore Original</button>` : ""}
+        </div>
+      </div>`;
+    })()}
+
     <div class="insp-actions">
       <button class="btn btn-primary" id="insp-btn-install" ${!downloadedPkgs.length ? "disabled" : ""}>
         ${game.install.installed ? "Upgrade / Reapply DLSS Unlocked" : "Install DLSS Unlocked"}
@@ -459,6 +595,27 @@ function renderInspector() {
   `;
 
   // Wire inspector events
+  document.getElementById("insp-set-cover")?.addEventListener("click", async () => {
+    if (!dialog.open) return;
+    const chosen = await dialog.open({
+      multiple: false,
+      filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }],
+      title: "Select Cover Artwork",
+    });
+    if (!chosen) return;
+    try {
+      const url = await invoke("set_custom_cover", { id: game.id, imagePath: chosen });
+      if (url) {
+        game.cover = url;
+        game._coverResolved = true;
+        renderGames();
+        toast("Updated cover artwork");
+      }
+    } catch (e) {
+      toast(`Failed to set cover: ${e}`, true);
+    }
+  });
+
   document.getElementById("insp-open-dir")?.addEventListener("click", () => {
     invoke("open_folder", { path: targetDir }).catch((e) => toast(e, true));
   });
@@ -516,6 +673,61 @@ function renderInspector() {
 
   document.getElementById("insp-btn-install")?.addEventListener("click", () => runInstall(game));
   document.getElementById("insp-btn-uninstall")?.addEventListener("click", () => runUninstall(game));
+
+  document.getElementById("insp-tpgate-import")?.addEventListener("click", async () => {
+    if (!dialog.open) return;
+    const chosen = await dialog.open({
+      multiple: false,
+      filters: [{ name: "DLL", extensions: ["dll"] }],
+      title: "Select tpgate.dll",
+    });
+    if (!chosen) return;
+    try {
+      await invoke("import_tpgate_dll", { path: chosen });
+      await refreshPreflight(game);
+      renderInspector();
+      toast("Imported tpgate.dll");
+    } catch (e) {
+      toast(`TPGate import failed: ${e}`, true);
+    }
+  });
+
+  document.getElementById("insp-tpgate-fetch")?.addEventListener("click", async () => {
+    try {
+      setActivity("Building latest TPGate from GitHub (Zig)...", 40);
+      await invoke("fetch_tpgate_release");
+      await refreshPreflight(game);
+      renderInspector();
+      toast("Built & cached latest tpgate.dll from GitHub");
+    } catch (e) {
+      toast(`TPGate build failed: ${e}`, true);
+    } finally {
+      setActivity("", 0);
+    }
+  });
+
+  document.getElementById("insp-tpgate-install")?.addEventListener("click", async () => {
+    try {
+      const baseDll = state.tpgate?.detectedBaseDll || null;
+      await invoke("install_tpgate", { dir: targetDir, baseDll });
+      await refreshPreflight(game);
+      renderInspector();
+      toast("TPGate installed (original DLL backed up as *.tpgate.bak)");
+    } catch (e) {
+      toast(`TPGate install failed: ${e}`, true);
+    }
+  });
+
+  document.getElementById("insp-tpgate-restore")?.addEventListener("click", async () => {
+    try {
+      await invoke("restore_tpgate", { dir: targetDir });
+      await refreshPreflight(game);
+      renderInspector();
+      toast("Restored original base DLL from backup");
+    } catch (e) {
+      toast(`TPGate restore failed: ${e}`, true);
+    }
+  });
   document.getElementById("insp-btn-ini")?.addEventListener("click", () => {
     state.iniDir = targetDir;
     switchTab("ini");
@@ -1128,13 +1340,50 @@ async function init() {
     renderGames();
   });
 
-  document.querySelectorAll("#game-filters .pill").forEach((pill) => {
-    pill.addEventListener("click", () => {
-      document.querySelectorAll("#game-filters .pill").forEach((p) => p.classList.remove("active"));
-      pill.classList.add("active");
-      state.filter = pill.dataset.filter;
-      renderGames();
-    });
+  document.getElementById("game-filter-select")?.addEventListener("change", (e) => {
+    state.filter = e.target.value;
+    renderGames();
+  });
+
+  document.getElementById("game-view-select")?.addEventListener("change", (e) => {
+    state.view = e.target.value;
+    renderGames();
+  });
+
+  document.getElementById("game-sort-select")?.addEventListener("change", (e) => {
+    state.sort = e.target.value;
+    renderGames();
+  });
+
+  // 1-Click ACE Setup (All)
+  document.getElementById("btn-ace-setup-all")?.addEventListener("click", async () => {
+    const dirs = state.games.map((g) => g.exe_dir || g.install_dir).filter(Boolean);
+    if (!dirs.length) {
+      toast("No games in library yet — click Rescan Library first", true);
+      return;
+    }
+    try {
+      setActivity("Running 1-Click TPGate setup across library...", 50);
+      const res = await invoke("setup_all_ace_games", { dirs });
+      if (state.selectedGameId) {
+        const g = state.games.find((x) => x.id === state.selectedGameId);
+        if (g) {
+          await refreshPreflight(g);
+          renderInspector();
+        }
+      }
+      if (res.errors && res.errors.length) {
+        toast(`Configured ${res.configured.length} ACE game(s), ${res.errors.length} error(s): ${res.errors[0]}`, true);
+      } else if (res.configured.length) {
+        toast(`TPGate configured for ${res.configured.length} ACE game(s)`);
+      } else {
+        toast("No *Base.dll / TPShell.dll targets found in library");
+      }
+    } catch (e) {
+      toast(`ACE setup failed: ${e}`, true);
+    } finally {
+      setActivity(null);
+    }
   });
 
   // Scan & Add Custom Game

@@ -3,12 +3,13 @@ pub mod ini;
 pub mod installer;
 pub mod release;
 pub mod scanner;
+pub mod tpgate;
 pub mod util;
 pub mod vdf;
 
 use serde::Serialize;
 use std::path::Path;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use util::{data_dir, packages_dir, ErrStr, Res};
 
 #[derive(Serialize)]
@@ -57,6 +58,18 @@ fn open_folder(path: String) -> Res<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            #[cfg(target_os = "windows")]
+            if let Some(win) = app.get_webview_window("main") {
+                use tauri::window::{Effect, EffectsBuilder};
+                let _ = win.set_effects(
+                    EffectsBuilder::new()
+                        .effect(Effect::Acrylic)
+                        .build(),
+                );
+            }
+            Ok(())
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -71,6 +84,8 @@ pub fn run() {
             scanner::remove_game,
             scanner::unhide_all,
             scanner::set_exe_dir,
+            scanner::resolve_game_cover,
+            scanner::set_custom_cover,
             // release / packages
             release::get_packages,
             release::fetch_releases,
@@ -87,6 +102,13 @@ pub fn run() {
             ini::save_ini_values,
             ini::save_ini_raw,
             ini::restore_ini_backup,
+            // tpgate
+            tpgate::tpgate_status,
+            tpgate::import_tpgate_dll,
+            tpgate::fetch_tpgate_release,
+            tpgate::install_tpgate,
+            tpgate::restore_tpgate,
+            tpgate::setup_all_ace_games,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
